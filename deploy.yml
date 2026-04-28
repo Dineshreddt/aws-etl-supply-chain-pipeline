@@ -1,0 +1,138 @@
+name: Deploy ETL Lambda Pipeline
+
+on:
+  push:
+    branches:
+      - main
+      - staging
+  pull_request:
+    branches:
+      - main
+
+env:
+  AWS_REGION:      us-east-1
+  LAMBDA_FUNCTION: supply-chain-etl-pipeline
+  S3_BUCKET:       supply-chain-lambda-artifacts
+
+jobs:
+  # ─────────────────────────────────────────
+  # JOB 1: Lint & Test
+  # ─────────────────────────────────────────
+  test:
+    name: Lint & Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v4
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install flake8 pytest pytest-cov
+
+      - name: Lint with flake8
+        run: |
+          flake8 . --max-line-length=120 --exclude=.git,__pycache__
+
+      - name: Run unit tests with coverage
+        run: |
+          pytest tests/ -v --cov=. --cov-report=term-missing --cov-fail-under=80
+
+  # ─────────────────────────────────────────
+  # JOB 2: Deploy to Staging
+  # ─────────────────────────────────────────
+  deploy-staging:
+    name: Deploy to Staging
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.ref == 'refs/heads/staging'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          aws-access-key-id:     ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region:            ${{ env.AWS_REGION }}
+
+      - name: Package Lambda
+        run: |
+          pip install -r requirements.txt --target ./package
+          cp *.py ./package/
+          cd package && zip -r ../lambda_staging.zip . && cd ..
+
+      - name: Upload artifact to S3
+        run: |
+          aws s3 cp lambda_staging.zip s3://${{ env.S3_BUCKET }}/staging/lambda_staging.zip
+
+      - name: Deploy Lambda (Staging)
+        run: |
+          aws lambda update-function-code \
+            --function-name ${{ env.LAMBDA_FUNCTION }}-staging \
+            --s3-bucket ${{ env.S3_BUCKET }} \
+            --s3-key staging/lambda_staging.zip
+
+      - name: Update Lambda environment variables (Staging)
+        run: |
+          aws lambda update-function-configuration \
+            --function-name ${{ env.LAMBDA_FUNCTION }}-staging \
+            --environment "Variables={DYNAMODB_TABLE=supply-chain-data-staging,S3_BUCKET=supply-chain-data-lake-staging,ENVIRONMENT=staging}"
+
+  # ─────────────────────────────────────────
+  # JOB 3: Deploy to Production
+  # ─────────────────────────────────────────
+  deploy-production:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          aws-access-key-id:     ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region:            ${{ env.AWS_REGION }}
+
+      - name: Package Lambda
+        run: |
+          pip install -r requirements.txt --target ./package
+          cp *.py ./package/
+          cd package && zip -r ../lambda_prod.zip . && cd ..
+
+      - name: Upload artifact to S3
+        run: |
+          aws s3 cp lambda_prod.zip s3://${{ env.S3_BUCKET }}/prod/lambda_prod.zip
+
+      - name: Deploy Lambda (Production)
+        run: |
+          aws lambda update-function-code \
+            --function-name ${{ env.LAMBDA_FUNCTION }} \
+            --s3-bucket ${{ env.S3_BUCKET }} \
+            --s3-key prod/lambda_prod.zip
+
+      - name: Update Lambda environment variables (Production)
+        run: |
+          aws lambda update-function-configuration \
+            --function-name ${{ env.LAMBDA_FUNCTION }} \
+            --environment "Variables={DYNAMODB_TABLE=supply-chain-data,S3_BUCKET=supply-chain-data-lake,ENVIRONMENT=production}"
+
+      - name: Verify deployment
+        run: |
+          aws lambda get-function \
+            --function-name ${{ env.LAMBDA_FUNCTION }} \
+            --query 'Configuration.LastModified'

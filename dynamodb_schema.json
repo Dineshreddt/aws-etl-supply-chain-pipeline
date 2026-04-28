@@ -1,0 +1,53 @@
+{
+  "TableName": "supply-chain-data",
+  "BillingMode": "PAY_PER_REQUEST",
+
+  "KeySchema": [
+    { "AttributeName": "PK", "KeyType": "HASH" },
+    { "AttributeName": "SK", "KeyType": "RANGE" }
+  ],
+
+  "AttributeDefinitions": [
+    { "AttributeName": "PK",         "AttributeType": "S" },
+    { "AttributeName": "SK",         "AttributeType": "S" },
+    { "AttributeName": "category",   "AttributeType": "S" },
+    { "AttributeName": "order_date", "AttributeType": "S" }
+  ],
+
+  "GlobalSecondaryIndexes": [
+    {
+      "IndexName": "CategoryOrderDateIndex",
+      "KeySchema": [
+        { "AttributeName": "category",   "KeyType": "HASH"  },
+        { "AttributeName": "order_date", "KeyType": "RANGE" }
+      ],
+      "Projection": { "ProjectionType": "ALL" }
+    }
+  ],
+
+  "PointInTimeRecoverySpecification": {
+    "PointInTimeRecoveryEnabled": true
+  },
+
+  "SSESpecification": {
+    "Enabled": true,
+    "SSEType": "AES256"
+  },
+
+  "Tags": [
+    { "Key": "Project",     "Value": "supply-chain-etl" },
+    { "Key": "Environment", "Value": "production" },
+    { "Key": "Owner",       "Value": "dineshreddy-beeram" }
+  ],
+
+  "_comments": {
+    "PK_design":  "SUPPLIER#<supplier_id> — enables all orders per supplier lookup",
+    "SK_design":  "ORDER_DATE#<YYYY-MM-DD>#PRODUCT#<product_id> — range queries by date and product",
+    "GSI_design": "CategoryOrderDateIndex — allows querying all orders in a category within a date range",
+    "access_patterns": [
+      "Get all orders for a supplier           -> Query PK = SUPPLIER#X",
+      "Get orders for a supplier in date range -> Query PK = SUPPLIER#X, SK between dates",
+      "Get all orders in a category by date    -> Query GSI CategoryOrderDateIndex"
+    ]
+  }
+}
